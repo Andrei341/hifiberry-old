@@ -1,6 +1,6 @@
 {
-  "name": "HiFiBerry",
+  "name": "HiFiBerryOS Classic (Legacy + Radio)",
   "domains": ["media_player"],
-  "iot_class": "Local Polling",
+  "iot_class": "Local Push",
   "render_readme": "true"
 }

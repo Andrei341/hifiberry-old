@@ -1,15 +1,22 @@
 {
     "domain": "hifiberry",
-    "name": "HiFiBerry",
+    "name": "HiFiBerryOS Classic",
     "config_flow": true,
     "documentation": "https://github.com/willholdoway/hifiberry",
-    "integration_type": "hub",
-    "requirements": [],
+    "requirements": [
+        "pyhifiberry>=0.1.1"
+    ],
     "zeroconf": [
-        {"type": "_mpd._tcp.local.", "name": "music player*"}
+        {
+            "type": "_mpd._tcp.local.",
+            "name": "music player*"
+        }
     ],
     "dependencies": [],
-    "codeowners": ["@willholdoway", "@dgomes"],
-    "version": "0.1.11",
-    "iot_class": "local_polling"
+    "codeowners": [
+        "@willholdoway",
+        "@dgomes"
+    ],
+    "version": "0.0.4",
+    "iot_class": "local_push"
 }
