@@ -241,7 +241,7 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
 
     async def _fetch_cover(self, artist: str, title: str, key: str) -> None:
         """Fetch high-res album/artist artwork from iTunes Search API."""
-        api = "https" + "://itunes." + "https://apple.com"
+        api = "https" + "://itunes." + "apple." + "com/search"
         try:
             async with aiohttp.ClientSession() as s:
                 async with s.get(api, params={"term": f"{artist} {title}", "media": "music", "limit": 1}, timeout=4) as r:
