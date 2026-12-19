@@ -156,29 +156,48 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
         return self._audiocontrol2.metadata.tracknumber
 
     @property
+    def media_image_remotely_accessible(self) -> bool:
+        """Allow browser to load cover directly over HTTPS without HA proxy issues."""
+        url = self.media_image_url
+        return bool(url and url.startswith("https://"))
+
+    @property
     def media_image_url(self):
         """Image url of current playing media (101.ru cover -> iTunes cover -> HiFiBerry art -> station logo)."""
+        url = None
         if self._get_101_cid() and self._meta101.get("cover"):
-            return self._meta101["cover"]
-        artist = self._audiocontrol2.metadata.artist
-        title = self._audiocontrol2.metadata.title
-        if artist and title:
-            key = f"{artist} - {title}"
-            if key not in self._covers:
-                self._covers[key] = None
-                self.hass.async_create_task(self._fetch_cover(artist, title, key))
-            if self._covers.get(key):
-                return self._covers[key]
+            url = self._meta101["cover"]
+        else:
+            artist = self._audiocontrol2.metadata.artist
+            title = self._audiocontrol2.metadata.title
+            if artist and title:
+                key = f"{artist} - {title}"
+                if key not in self._covers:
+                    self._covers[key] = None
+                    self.hass.async_create_task(self._fetch_cover(artist, title, key))
+                if self._covers.get(key):
+                    url = self._covers[key]
 
-        art_url = self._audiocontrol2.metadata.artUrl
-        external_art_url = self._audiocontrol2.metadata.externalArtUrl
-        if art_url is not None:
-            if art_url.startswith("static/"):
-                return external_art_url or self._imgs.get(self._cur)
-            if art_url.startswith("artwork/"):
-                return f"{self._base_url}/{art_url}"
-            return art_url
-        return external_art_url or self._imgs.get(self._cur)
+        if not url:
+            art_url = self._audiocontrol2.metadata.artUrl
+            external_art_url = self._audiocontrol2.metadata.externalArtUrl
+            if art_url is not None:
+                if art_url.startswith("static/"):
+                    url = external_art_url or self._imgs.get(self._cur)
+                elif art_url.startswith("artwork/"):
+                    url = f"{self._base_url}/{art_url}"
+                else:
+                    url = art_url
+            else:
+                url = external_art_url or self._imgs.get(self._cur)
+
+        if not url:
+            return None
+        if url.startswith("//"):
+            return f"https:{url}"
+        if url.startswith("http://") and not url.startswith(self._base_url):
+            return url.replace("http://", "https://", 1)
+        return url
 
     @property
     def volume_level(self):
