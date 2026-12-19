@@ -249,9 +249,11 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
                         data = await r.json(content_type=None)
                         results = data.get("results", [])
                         if results and results[0].get("artworkUrl100"):
-                            cover = results[0]["artworkUrl100"].replace("100x100bb", "600x600bb")
-                            self._covers[key] = cover
-                            self.async_write_ha_state()
+                            found_artist = results[0].get("artistName", "").lower()
+                            if artist.lower() in found_artist or found_artist in artist.lower():
+                                cover = results[0]["artworkUrl100"].replace("100x100bb", "600x600bb")
+                                self._covers[key] = cover
+                                self.async_write_ha_state()
         except Exception as e:
             _LOGGER.debug("Cover lookup failed for %s: %s", key, e)
 
