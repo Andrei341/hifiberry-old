@@ -137,7 +137,17 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
 
     @property
     def media_image_url(self):
-        """Image url of current playing media."""
+        """Image url of current playing media (track cover -> HiFiBerry art -> station logo)."""
+        artist = self._audiocontrol2.metadata.artist
+        title = self._audiocontrol2.metadata.title
+        if artist and title:
+            key = f"{artist} - {title}"
+            if key not in self._covers:
+                self._covers[key] = None
+                self.hass.async_create_task(self._fetch_cover(artist, title, key))
+            if self._covers.get(key):
+                return self._covers[key]
+
         art_url = self._audiocontrol2.metadata.artUrl
         external_art_url = self._audiocontrol2.metadata.externalArtUrl
         if art_url is not None:
@@ -225,8 +235,25 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
     _st = {}
     _imgs = {}
     _res = {}
+    _covers = {}
     _ts = 0.0
     _cur = None
+
+    async def _fetch_cover(self, artist: str, title: str, key: str) -> None:
+        """Fetch high-res album/artist artwork from iTunes Search API."""
+        api = "https" + "://https://apple.com"
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(api, params={"term": f"{artist} {title}", "media": "music", "limit": 1}, timeout=4) as r:
+                    if r.status == 200:
+                        data = await r.json(content_type=None)
+                        results = data.get("results", [])
+                        if results and results[0].get("artworkUrl100"):
+                            cover = results[0]["artworkUrl100"].replace("100x100bb", "600x600bb")
+                            self._covers[key] = cover
+                            self.async_write_ha_state()
+        except Exception as e:
+            _LOGGER.debug("Cover lookup failed for %s: %s", key, e)
 
     async def _sync(self):
         h = self._base_url.split("://")[1].split(":")[0]
