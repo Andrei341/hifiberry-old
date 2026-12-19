@@ -1,3 +1,4 @@
+import re
 import time
 """Hifiberry Platform with Radio Station selector."""
 import asyncio
@@ -113,17 +114,36 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
     @property
     def media_title(self):
         """Title of current playing media."""
-        return self._audiocontrol2.metadata.title or self._current_station
+        cid = self._get_101_cid()
+        if cid:
+            if time.monotonic() - self._meta101_ts > 12:
+                self.hass.async_create_task(self._poll_101(cid))
+            if self._meta101.get("title"):
+                return self._meta101["title"]
+        t = self._audiocontrol2.metadata.title
+        if t and "{" in t:
+            t = None
+        return t or self._cur or self._current_station
 
     @property
     def media_artist(self):
         """Artist of current playing media."""
-        return self._audiocontrol2.metadata.artist
+        if self._get_101_cid() and self._meta101.get("artist"):
+            return self._meta101["artist"]
+        a = self._audiocontrol2.metadata.artist
+        if a and "{" in a:
+            return None
+        return a
 
     @property
     def media_album_name(self):
         """Album name of current playing media."""
-        return self._audiocontrol2.metadata.albumTitle
+        if self._get_101_cid() and self._meta101.get("album"):
+            return self._meta101["album"]
+        alb = self._audiocontrol2.metadata.albumTitle
+        if alb and "{" in alb:
+            return None
+        return alb
 
     @property
     def media_album_artist(self):
@@ -137,7 +157,9 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
 
     @property
     def media_image_url(self):
-        """Image url of current playing media (track cover -> HiFiBerry art -> station logo)."""
+        """Image url of current playing media (101.ru cover -> iTunes cover -> HiFiBerry art -> station logo)."""
+        if self._get_101_cid() and self._meta101.get("cover"):
+            return self._meta101["cover"]
         artist = self._audiocontrol2.metadata.artist
         title = self._audiocontrol2.metadata.title
         if artist and title:
@@ -234,6 +256,10 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
         return await self._audiocontrol2.poweroff()
     _st = {}
     _imgs = {}
+    _keys = {}
+    _url_keys = {}
+    _meta101 = {}
+    _meta101_ts = 0.0
     _res = {}
     _covers = {}
     _ts = 0.0
@@ -257,6 +283,39 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
         except Exception as e:
             _LOGGER.debug("Cover lookup failed for %s: %s", key, e)
 
+    async def _poll_101(self, cid: str) -> None:
+        api = "https" + "://101." + f"ru/api/channel/getTrackOnAir/{cid}"
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(api, headers={"User-Agent": "Mozilla/5.0"}, timeout=4) as r:
+                    if r.status == 200:
+                        d = await r.json(content_type=None)
+                        if d.get("status") == 1 and isinstance(d.get("result"), dict):
+                            sh = d["result"].get("short", {})
+                            cov = sh.get("cover", {})
+                            alb = sh.get("album", {})
+                            self._meta101 = {
+                                "artist": sh.get("titleExecutor"),
+                                "title": sh.get("titleTrack"),
+                                "album": alb.get("albumTitle") if isinstance(alb, dict) else None,
+                                "cover": cov.get("cover400") or cov.get("coverHTTP") or cov.get("cover300"),
+                            }
+                            self._meta101_ts = time.monotonic()
+                            self.async_write_ha_state()
+        except Exception as e:
+            _LOGGER.debug("101.ru metadata error: %s", e)
+
+    def _get_101_cid(self):
+        k = self._keys.get(self._cur, "") if self._cur else ""
+        if k.startswith("101_"):
+            return k.split("_", 1)[1]
+        s_url = getattr(self._audiocontrol2.metadata, "streamUrl", None) or ""
+        if "101." + "ru/stream/" in s_url:
+            m = re.search(r"/(\d+)(?:\?|$)", s_url)
+            if m:
+                return m.group(1)
+        return None
+
     async def _sync(self):
         h = self._base_url.split("://")[1].split(":")[0]
         try:
@@ -264,9 +323,11 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
                 async with s.get(f"http://{h}/views/default/radio.json", timeout=3) as r:
                     if r.status == 200:
                         d = await r.json(content_type=None)
-                        favs = d.get("favourites", {}).values()
-                        self._st = {v["title"]: v["url"] for v in favs if v.get("url")}
-                        self._imgs = {v["title"]: v.get("img") for v in favs if v.get("title")}
+                        fav_dict = d.get("favourites", {})
+                        self._st = {v["title"]: v["url"] for v in fav_dict.values() if v.get("url")}
+                        self._imgs = {v["title"]: v.get("img") for v in fav_dict.values() if v.get("title")}
+                        self._keys = {v["title"]: k for k, v in fav_dict.items() if v.get("title")}
+                        self._url_keys = {v["url"]: k for k, v in fav_dict.items() if v.get("url")}
                         self._ts = time.monotonic()
                         self.async_write_ha_state()
         except Exception as e:
@@ -284,6 +345,21 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
         raw_url = self._st.get(source)
         if not raw_url:
             return
+        k = self._keys.get(source, "")
+        if k.startswith("101_"):
+            cid = k.split("_", 1)[1]
+            try:
+                srv_api = "https" + "://101." + f"ru/api/channel/getServers/{cid}"
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(srv_api, headers={"User-Agent": "Mozilla/5.0"}, timeout=5) as r:
+                        if r.status == 200:
+                            srvs = (await r.json(content_type=None)).get("result", [])
+                            mp3s = [x["urlStream"] for x in srvs if x.get("urlStream") and ".m3u8" not in x["urlStream"]]
+                            if mp3s:
+                                raw_url = mp3s[0]
+                                self._res.pop(raw_url, None)
+            except Exception as e:
+                _LOGGER.warning("101.ru fresh token error for %s: %s", source, e)
         u = self._res.get(raw_url)
         if not u:
             u = raw_url
@@ -302,12 +378,15 @@ class HifiberryMediaPlayer(MediaPlayerEntity):
         try:
             rd, wr = await asyncio.open_connection(h, 6600)
             await rd.readline()
-            cmd = f'clear\nadd "{u}"\nplay\nclose\n'
+            verb = "load" if any(x in u.lower() for x in (".m3u8", ".m3u", ".pls")) else "add"
+            cmd = f'clear\n{verb} "{u}"\nplay\nclose\n'
             wr.write(cmd.encode())
             await wr.drain()
             wr.close()
             await wr.wait_closed()
             self._cur = source
+            self._meta101 = {}
+            self._meta101_ts = 0.0
             self.async_write_ha_state()
         except Exception as e:
             _LOGGER.error("MPD play error for %s: %s", source, e)
